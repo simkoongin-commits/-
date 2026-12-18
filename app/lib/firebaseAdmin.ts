@@ -1,11 +1,10 @@
+import { currentKoreanTerm, gradeFor } from "@/lib/members";
+
 export type StoredMember = {
   id: string;
   name?: string;
-  role: "관리자" | "회원";
   grade?: "예비신사" | "신사" | "구사";
   joinTerm?: string;
-  team?: string;
-  position?: string;
 };
 
 export const getAdminServices = async () => {
@@ -31,13 +30,19 @@ export const authenticatedMember = async (authorization: string | null) => {
   if (!token) return null;
   const { adminAuth, adminDb } = await getAdminServices();
   const decoded = await adminAuth.verifyIdToken(token);
-  const studentId = decoded.email?.split("@")[0];
+  const studentId = decoded.email?.match(/^(\d+)@simgunghoe\.local$/)?.[1];
   if (!studentId) return null;
   const clubRef = adminDb.collection("clubs").doc("simgunghoe");
   const snapshot = await clubRef.get();
-  const members = (snapshot.data()?.members || []) as StoredMember[];
+  const members = ((snapshot.data()?.members || []) as StoredMember[]).map((member) => ({
+    id: member.id,
+    name: member.name,
+    joinTerm: member.joinTerm,
+    grade: gradeFor(member.joinTerm || currentKoreanTerm(), currentKoreanTerm()),
+  }));
   return {
     uid: decoded.uid,
+    studentId,
     adminAuth,
     adminDb,
     clubRef,

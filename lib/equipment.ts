@@ -163,7 +163,7 @@ export const equipmentUnavailableReason = (item: Equipment) => {
   if (item.status === "rented") return "다른 회원이 대여 중";
   if (item.status === "lost") return "분실 상태";
   if (item.status === "damaged") return "손상 상태";
-  if (!item.manualAvailable) return "관리자가 대여 불가능으로 설정";
+  if (!item.manualAvailable) return "대여 불가능으로 설정";
   return "";
 };
 

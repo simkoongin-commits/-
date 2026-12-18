@@ -8,9 +8,9 @@ const arrow = (id, lengthWeight, index, status = "available") => ({
   manualAvailable: true, createdAt: "2026-09-22",
 });
 
-test("official positions take precedence over grade and team", () => {
-  assert.equal(memberDisplayLabel({ grade: "신사", team: "장비팀", position: "장비팀장" }), "장비팀장");
-  assert.equal(memberDisplayLabel({ grade: "신사", team: "장비팀" }), "신사-장비팀");
+test("member labels show grade only, including legacy members", () => {
+  assert.equal(memberDisplayLabel({ grade: "신사", team: "장비팀", position: "장비팀장" }), "신사");
+  assert.equal(memberDisplayLabel({ grade: "신사", team: "장비팀" }), "신사");
   assert.equal(memberDisplayLabel({ grade: "구사" }), "구사");
 });
 
