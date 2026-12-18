@@ -6,7 +6,7 @@ import {
   browserLocalPersistence,
   onAuthStateChanged,
   setPersistence,
-  signInWithEmailAndPassword,
+  signInWithCustomToken,
   signOut,
 } from "firebase/auth";
 import {
@@ -39,7 +39,7 @@ import {
 } from "@/lib/practiceStats";
 import { nextTerm, termOrder, validTerm } from "@/lib/membershipHistory";
 import { memberDisplayLabel } from "@/lib/memberDisplay";
-import { currentKoreanTerm, gradeFor, normalizeClubMember, type ClubMember } from "@/lib/members";
+import { currentKoreanTerm, gradeFor, memberIdForAuth, normalizeClubMember, type ClubMember } from "@/lib/members";
 
 const EquipmentManagement = dynamic(() => import("@/app/components/EquipmentManagement"));
 const HeartFive = dynamic(() => import("@/app/components/HeartFive"));
@@ -252,170 +252,39 @@ function announcement(p: Practice, formats: CopyFormats) {
   );
 }
 
-const authEmail = (studentId: string) => `${studentId.trim()}@simgunghoe.local`;
-function LoginScreen({
-  error,
-  onRegister,
-  initialMode = "login",
-  onClose,
-}: {
+function LoginScreen({ error, onSubmit }: {
   error?: string;
-  onRegister: (details: {
-    studentId: string;
-    password: string;
-    name: string;
-    joinTerm: string;
-  }) => Promise<void>;
-  initialMode?: "login" | "signup";
-  onClose?: () => void;
+  onSubmit: (name: string, joinTerm: string, mode: "login" | "signup") => Promise<void>;
 }) {
-  const [studentId, setStudentId] = useState("");
-  const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [joinTerm, setJoinTerm] = useState(currentKoreanTerm);
-  const [mode, setMode] = useState<"login" | "signup">(initialMode);
-  const [message, setMessage] = useState(error || "");
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const login = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setMessage("");
-    try {
-      await setPersistence(auth, browserLocalPersistence);
-      await signInWithEmailAndPassword(auth, authEmail(studentId), password);
-    } catch (loginError: unknown) {
-      const code =
-        typeof loginError === "object" && loginError && "code" in loginError
-          ? String(loginError.code)
-          : "";
-      console.error("Login failed", code);
-      if (code === "auth/network-request-failed")
-        setMessage("네트워크 연결을 확인한 뒤 다시 시도해주세요.");
-      else if (code === "auth/too-many-requests")
-        setMessage("로그인 시도가 너무 많아요. 잠시 후 다시 시도해주세요.");
-      else if (code === "auth/operation-not-allowed")
-        setMessage("현재 로그인이 비활성화되어 있어요.");
-      else setMessage("학번 또는 비밀번호를 다시 확인해주세요.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-  const register = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password.length < 6) {
-      setMessage("비밀번호는 6자리 이상 입력해주세요.");
-      return;
-    }
-    setSubmitting(true);
-    setMessage("");
-    try {
-      await onRegister({ studentId, password, name, joinTerm });
-    } catch (registrationError: unknown) {
-      const code =
-        typeof registrationError === "object" &&
-        registrationError &&
-        "code" in registrationError
-          ? String(registrationError.code)
-          : "";
-      setMessage(registrationError instanceof Error
-        ? registrationError.message
-        : code === "auth/email-already-in-use"
-          ? "이미 가입된 학번입니다. 로그인해주세요."
-          : "회원가입을 완료하지 못했어요. 잠시 후 다시 시도해주세요.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
   return (
     <main className="login-screen">
       <section className="login-card">
-        {onClose && (
-          <button
-            className="login-close"
-            onClick={onClose}
-            aria-label="홍보 페이지로 돌아가기"
-          >
-            ×
-          </button>
-        )}
-        <span className="brandmark">
-          <img src="/hanyang-mark.png" alt="한양대학교 마크" />
-        </span>
+        <span className="brandmark"><img src="/hanyang-mark.png" alt="한양대학교 마크" /></span>
         <p className="eyebrow">한양대학교 국궁동아리</p>
-        <h1>
-          심궁회
-          <br />
-          <em>회원 전용</em>
-        </h1>
-        <p>
-          {mode === "login"
-            ? "학번과 비밀번호로 로그인해주세요."
-            : "이름과 학번, 비밀번호를 입력해 가입해주세요."}
-        </p>
-        <p className="login-search-copy">
-          심궁앱(심쿵앱)은 한양대학교 국궁동아리 심궁회의 회원 전용 웹앱입니다.
-        </p>
-        <form onSubmit={mode === "login" ? login : register}>
-          <label>
-            학번
-            <input
-              value={studentId}
-              onChange={(e) => setStudentId(e.target.value.replace(/\D/g, ""))}
-              inputMode="numeric"
-              maxLength={10}
-              placeholder="2026000000"
-              required
-            />
-          </label>
-          {mode === "signup" && (
-            <>
-              <label>
-                이름
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="이름"
-                  required
-                />
-              </label>
-              <label>
-                입부 시기
-                <input
-                  value={joinTerm}
-                  onChange={(e) => setJoinTerm(e.target.value)}
-                  placeholder="예: 26-2"
-                  pattern="[0-9]{2}-[12]"
-                  required
-                />
-              </label>
-            </>
-          )}
-          <label>
-            비밀번호
-            <input
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              type="password"
-              placeholder="비밀번호"
-              minLength={mode === "signup" ? 6 : undefined}
-              required
-            />
-            {mode === "signup" && <small className="field-hint">6자리 이상 입력해주세요.</small>}
-          </label>
-          {message && <small className="login-error">{message}</small>}
-          <button className="primary" disabled={submitting}>
-            {submitting ? "처리 중" : mode === "login" ? "로그인" : "회원가입"}
-          </button>
-          <button
-            className="text-button"
-            type="button"
-            onClick={() => {
-              setMode(mode === "login" ? "signup" : "login");
-              setMessage("");
-            }}
-          >
-            {mode === "login" ? "회원가입" : "로그인"}
-          </button>
+        <h1>심궁회<br /><em>회원 전용</em></h1>
+        <p>이름과 입부 학기를 입력해주세요.</p>
+        <p className="login-search-copy">심궁앱(심쿵앱)은 한양대학교 국궁동아리 심궁회의 회원 전용 웹앱입니다.</p>
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          setSubmitting(true);
+          setMessage("");
+          try { await onSubmit(name, joinTerm, mode); }
+          catch (error) { setMessage(error instanceof Error ? error.message : "다시 시도해주세요."); }
+          finally { setSubmitting(false); }
+        }}>
+          <label>이름<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} autoComplete="name" required /></label>
+          <label>입부 학기<input value={joinTerm} onChange={(event) => setJoinTerm(event.target.value)} placeholder="예: 26-2" pattern="[0-9]{2}-[12]" required /></label>
+          {(message || error) && <small className="login-error" role="alert">{message || error}</small>}
+          <button className="primary" disabled={submitting}>{submitting ? "처리 중…" : mode === "login" ? "로그인" : "회원가입"}</button>
+          <button type="button" className="text-button" disabled={submitting} onClick={() => {
+            setMode(mode === "login" ? "signup" : "login");
+            setMessage("");
+          }}>{mode === "login" ? "처음 가입하기" : "이미 회원인가요? 로그인"}</button>
         </form>
       </section>
     </main>
@@ -460,15 +329,19 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
   const menuPanelRef = useRef<HTMLElement>(null);
-  const registrationInProgress = useRef(false);
   const deletionInProgress = useRef(false);
   const initializedMemberViewFor = useRef("");
   const appHistoryInitialized = useRef(false);
   const applyingHistory = useRef(false);
   useEffect(() => {
     let authResolved = false;
+    let activeUid: string | undefined;
     const resolveAuth = (user: User | null) => {
       authResolved = true;
+      if (activeUid !== user?.uid) {
+        activeUid = user?.uid;
+        setReady(false);
+      }
       setCloudLoadTimedOut(false);
       setAuthUser(user);
       if (user) setAccessError("");
@@ -566,11 +439,14 @@ export default function Home() {
     }, 10000);
     const unsubscribe = onSnapshot(
       clubDoc,
+      { includeMetadataChanges: true },
       (snapshot) => {
-        window.clearTimeout(loadingFallback);
-        setCloudLoadTimedOut(false);
+        if (!snapshot.metadata.fromCache) {
+          window.clearTimeout(loadingFallback);
+          setCloudLoadTimedOut(false);
+        }
         if (!snapshot.exists()) {
-          if (registrationInProgress.current || deletionInProgress.current) return;
+          if (snapshot.metadata.fromCache || deletionInProgress.current) return;
           setAccessError("회원 정보를 찾을 수 없어요. 다시 가입해주세요.");
           void signOut(auth);
           return;
@@ -591,10 +467,10 @@ export default function Home() {
         const members = Array.isArray(data.members)
           ? (data.members as Member[]).map((member) => normalizeClubMember(member, term))
           : [];
-        const studentId = authUser.email?.split("@")[0];
+        const studentId = memberIdForAuth(members, authUser.uid, authUser.email);
         const member = members.find((m) => m.id === studentId);
         if (!member) {
-          if (registrationInProgress.current || deletionInProgress.current) return;
+          if (snapshot.metadata.fromCache || deletionInProgress.current) return;
           setAccessError("등록된 회원이 아닙니다. 회원가입을 확인해주세요.");
           void signOut(auth);
           return;
@@ -620,6 +496,8 @@ export default function Home() {
         setEquipmentRentals(next.equipmentRentals);
         setPracticePlaces(next.practicePlaces);
         setSession(member);
+        window.clearTimeout(loadingFallback);
+        setCloudLoadTimedOut(false);
         if (initializedMemberViewFor.current !== authUser.uid) {
           initializedMemberViewFor.current = authUser.uid;
           setView("heartFive");
@@ -686,31 +564,16 @@ export default function Home() {
     const timer = window.setInterval(() => void archiveExpired(), 15 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [ready, authUser]);
-  const registerMember = async ({
-    studentId,
-    password,
-    name,
-    joinTerm,
-  }: {
-    studentId: string;
-    password: string;
-    name: string;
-    joinTerm: string;
-  }) => {
-    registrationInProgress.current = true;
-    try {
-      await setPersistence(auth, browserLocalPersistence);
-      const response = await fetch("/api/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentId, password, name, joinTerm }),
-      });
-      const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(result.error || "회원가입을 완료하지 못했어요.");
-      await signInWithEmailAndPassword(auth, authEmail(studentId), password);
-    } finally {
-      registrationInProgress.current = false;
-    }
+  const loginOrRegister = async (name: string, joinTerm: string, mode: "login" | "signup") => {
+    const response = await fetch("/api/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, joinTerm, mode }),
+    });
+    const result = await response.json().catch(() => ({})) as { token?: string; error?: string };
+    if (!response.ok || !result.token) throw new Error(result.error || "로그인하지 못했어요.");
+    await setPersistence(auth, browserLocalPersistence);
+    await signInWithCustomToken(auth, result.token);
   };
   const [today] = useState(() => new Date());
   const visible = useMemo(
@@ -753,8 +616,7 @@ export default function Home() {
     return (
       <LoginScreen
         error={accessError}
-        onRegister={registerMember}
-        initialMode="login"
+        onSubmit={loginOrRegister}
       />
     );
   if (!ready)
@@ -1778,7 +1640,6 @@ function ProfilePanel({ member, currentTerm, onClose, onSave, onWithdraw }: {
           <button type="button" onClick={onClose}>×</button>
         </div>
         <div className="profile-body">
-          <label>학번<input value={member.id} readOnly /></label>
           <label>이름<input value={draft.name} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label>입부 학기<input value={draft.joinTerm} pattern="[0-9]{2}-[12]" required onChange={(event) => setDraft({ ...draft, joinTerm: event.target.value })} /></label>
           <div className="grade-preview"><span>자동 지정 등급</span><b>{gradeFor(draft.joinTerm, currentTerm)}</b></div>
