@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticatedMember } from "@/app/lib/firebaseAdmin";
-import { currentKoreanTerm, normalizeClubMember, termIndex, validMemberTerm, type ClubMember } from "@/lib/members";
+import { currentKoreanTerm, membersWithIdentity, normalizeClubMember, normalizeMemberName, termIndex, validMemberTerm, type ClubMember } from "@/lib/members";
 import { normalizeTermSnapshots, normalizeWithdrawals, termOrder, validTerm } from "@/lib/membershipHistory";
-import { normalizeSignupName } from "@/lib/signupPermissions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,19 +16,23 @@ export async function PATCH(request: NextRequest, context: Context) {
       return NextResponse.json({ error: "본인 정보만 수정할 수 있어요." }, { status: 403 });
     }
     const body = await request.json().catch(() => ({}));
-    const name = typeof body.name === "string" ? normalizeSignupName(body.name) : "";
+    const name = typeof body.name === "string" ? normalizeMemberName(body.name) : "";
     const joinTerm = body.joinTerm;
     const term = currentKoreanTerm();
     if (!name || name.length > 100 || !validMemberTerm(joinTerm) || termIndex(joinTerm) > termIndex(term)) {
       return NextResponse.json({ error: "이름과 입부 학기를 확인해주세요." }, { status: 400 });
     }
-    const member = normalizeClubMember({ id: studentId, name, joinTerm }, term);
-    await auth.adminDb.runTransaction(async (transaction) => {
+    const updated = await auth.adminDb.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(auth.clubRef);
       const members = (snapshot.data()?.members || []) as ClubMember[];
-      if (!members.some((item) => item.id === studentId)) throw new Error("회원 정보를 찾을 수 없어요.");
+      const target = members.find((item) => item.id === studentId);
+      if (!target) throw new Error("회원 정보를 찾을 수 없어요.");
+      if (membersWithIdentity(members, name, joinTerm).some((item) => item.id !== studentId)) return false;
+      const member = normalizeClubMember({ id: studentId, authUid: target.authUid || auth.uid, name, joinTerm }, term);
       transaction.update(auth.clubRef, { members: members.map((item) => item.id === studentId ? member : item) });
+      return true;
     });
+    if (!updated) return NextResponse.json({ error: "같은 이름과 입부 학기의 회원 정보가 이미 있어요." }, { status: 409 });
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Member profile update failed", error);

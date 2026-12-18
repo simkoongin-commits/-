@@ -15,10 +15,10 @@ export async function GET(request: NextRequest) {
     const records = recordsSnapshot.docs
       .map((item) => parseHeartFiveRecord(item.id, item.data()))
       .filter((item): item is NonNullable<typeof item> => item !== null)
-      .filter((item) => item.ownerUid === auth.uid || (item.finalized && item.shots.length >= 5))
+      .filter((item) => item.ownerUid === auth.uid || item.memberId === auth.member!.id || (item.finalized && item.shots.length >= 5))
       .sort(compareHeartFiveRecords)
       .map((record) => {
-        const own = record.ownerUid === auth.uid;
+        const own = record.ownerUid === auth.uid || record.memberId === auth.member!.id;
         const stats = recordStats(record.shots);
         return {
           id: record.id,

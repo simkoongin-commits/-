@@ -1,69 +1,60 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminServices } from "@/app/lib/firebaseAdmin";
-import { currentKoreanTerm, gradeFor, termIndex } from "@/lib/members";
-import { validTerm } from "@/lib/membershipHistory";
-import { normalizeSignupName } from "@/lib/signupPermissions";
+import { currentKoreanTerm, membersWithIdentity, normalizeClubMember, normalizeMemberName, termIndex, validMemberTerm, type ClubMember } from "@/lib/members";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  let createdUid = "";
   try {
-    const body = await request.json() as Partial<{
-      studentId: string;
-      password: string;
-      name: string;
-      joinTerm: string;
-    }>;
-    const studentId = body.studentId?.trim() || "";
-    const password = body.password || "";
-    const name = normalizeSignupName(body.name || "");
-    const joinTerm = body.joinTerm?.trim() || "";
-    const currentTerm = currentKoreanTerm();
-    if (!/^\d+$/.test(studentId) || password.length < 6 || !name || !validTerm(joinTerm) || termIndex(joinTerm) > termIndex(currentTerm)) {
-      return NextResponse.json({ error: "가입 정보를 다시 확인해주세요." }, { status: 400 });
+    const body = await request.json().catch(() => ({}));
+    const name = typeof body.name === "string" ? normalizeMemberName(body.name) : "";
+    const joinTerm = typeof body.joinTerm === "string" ? body.joinTerm.trim() : "";
+    const mode = body.mode;
+    const term = currentKoreanTerm();
+    if (!name || name.length > 100 || !validMemberTerm(joinTerm) || termIndex(joinTerm) > termIndex(term)
+      || (mode !== "login" && mode !== "signup")) {
+      return NextResponse.json({ error: "이름과 입부 학기를 확인해주세요." }, { status: 400 });
     }
-
     const { adminAuth, adminDb } = await getAdminServices();
     const clubRef = adminDb.collection("clubs").doc("simgunghoe");
-    const user = await adminAuth.createUser({
-      email: `${studentId}@simgunghoe.local`,
-      password,
-      displayName: name,
-    });
-    createdUid = user.uid;
-    await adminDb.runTransaction(async (transaction) => {
+    const newId = crypto.randomUUID();
+    const result = await adminDb.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(clubRef);
-      const data = snapshot.data() || {};
-      const members = Array.isArray(data.members) ? data.members : [];
-      if (members.some((member) => member?.id === studentId)) throw new Error("duplicate-member");
-      const member = {
-        id: studentId,
-        name,
-        joinTerm,
-        grade: gradeFor(joinTerm, currentTerm),
-      };
-      transaction.set(clubRef, {
-        members: [...members, member],
-      }, { merge: true });
-    });
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    if (createdUid) {
-      try {
-        const { adminAuth } = await getAdminServices();
-        await adminAuth.deleteUser(createdUid);
-      } catch (rollbackError) {
-        console.error("Registration rollback failed", rollbackError);
+      const members = (snapshot.data()?.members || []) as ClubMember[];
+      const matches = membersWithIdentity(members, name, joinTerm);
+      if (matches.length > 1) {
+        return { error: "같은 이름과 입부 학기의 회원이 여러 명 있어요. 기존 기록을 보호하기 위해 로그인할 수 없어요.", status: 409 } as const;
       }
-    }
-    const code = (error as { code?: string }).code;
-    const message = error instanceof Error ? error.message : "";
-    if (code === "auth/email-already-exists" || message === "duplicate-member") {
-      return NextResponse.json({ error: "이미 가입된 학번입니다. 로그인해주세요." }, { status: 409 });
-    }
-    console.error("Member registration failed", error);
-    return NextResponse.json({ error: "회원가입을 완료하지 못했어요. 잠시 후 다시 시도해주세요." }, { status: 500 });
+      const existing = matches[0];
+      if (mode === "signup" && existing) return { error: "이미 가입한 회원이에요. 로그인해주세요.", status: 409 } as const;
+      if (mode === "login" && !existing) return { error: "일치하는 회원이 없어요. 이름과 입부 학기를 확인하거나 가입해주세요.", status: 404 } as const;
+
+      const memberId = existing?.id || newId;
+      let uid = existing?.authUid;
+      if (!uid && existing && /^\d+$/.test(existing.id)) {
+        // Legacy Auth accounts used a synthetic address. Preserve their UID and records.
+        try {
+          uid = (await adminAuth.getUserByEmail(`${existing.id}@simgunghoe.local`)).uid;
+        } catch (error) {
+          if ((error as { code?: string }).code !== "auth/user-not-found") throw error;
+        }
+      }
+      uid ||= `member-${memberId}`;
+      const member = normalizeClubMember({ id: memberId, authUid: uid, name, joinTerm }, term);
+      if (!existing || existing.authUid !== uid) {
+        transaction.set(clubRef, {
+          members: existing ? members.map((item) => item.id === existing.id ? member : item) : [...members, member],
+        }, { merge: true });
+      }
+      return { uid } as const;
+    });
+    if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+    // A custom token creates a Firebase session for the chosen member, without a password.
+    const token = await adminAuth.createCustomToken(result.uid);
+    return NextResponse.json({ token }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Name and term login failed", error);
+    return NextResponse.json({ error: "로그인 또는 가입을 완료하지 못했어요. 잠시 후 다시 시도해주세요." }, { status: 500 });
   }
 }
