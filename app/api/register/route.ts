@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminServices } from "@/app/lib/firebaseAdmin";
-import { gradeFor } from "@/lib/members";
+import { currentKoreanTerm, gradeFor, termIndex } from "@/lib/members";
 import { validTerm } from "@/lib/membershipHistory";
 import { normalizeSignupName } from "@/lib/signupPermissions";
 
@@ -20,7 +20,8 @@ export async function POST(request: NextRequest) {
     const password = body.password || "";
     const name = normalizeSignupName(body.name || "");
     const joinTerm = body.joinTerm?.trim() || "";
-    if (!/^\d+$/.test(studentId) || password.length < 6 || !name || !validTerm(joinTerm)) {
+    const currentTerm = currentKoreanTerm();
+    if (!/^\d+$/.test(studentId) || password.length < 6 || !name || !validTerm(joinTerm) || termIndex(joinTerm) > termIndex(currentTerm)) {
       return NextResponse.json({ error: "가입 정보를 다시 확인해주세요." }, { status: 400 });
     }
 
@@ -37,14 +38,11 @@ export async function POST(request: NextRequest) {
       const data = snapshot.data() || {};
       const members = Array.isArray(data.members) ? data.members : [];
       if (members.some((member) => member?.id === studentId)) throw new Error("duplicate-member");
-      const currentTerm = typeof data.currentTerm === "string" ? data.currentTerm : "26-2";
       const member = {
         id: studentId,
         name,
         joinTerm,
         grade: gradeFor(joinTerm, currentTerm),
-        role: "회원",
-        position: "",
       };
       transaction.set(clubRef, {
         members: [...members, member],

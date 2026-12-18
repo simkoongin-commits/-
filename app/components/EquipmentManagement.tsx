@@ -24,7 +24,7 @@ import {
   type RentalNoteType,
 } from "@/lib/equipment";
 
-type Session = { id: string; name: string; role: "관리자" | "회원"; team?: string };
+type Session = { id: string; name: string };
 type EquipmentStatKey = "total" | "available" | "unavailable" | "rented" | "lost" | "damaged";
 const rentalSystemVisible = false;
 export type EquipmentDraft =
@@ -112,7 +112,7 @@ export default function EquipmentManagement({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [openStat, setOpenStat] = useState<EquipmentStatKey | null>(null);
-  const canManageEquipment = session.role === "관리자" || session.team === "장비팀";
+  const canManageEquipment = true;
   const selectedItem = equipment.find((item) => item.id === selectedItemId);
 
   const notify = (text: string) => {

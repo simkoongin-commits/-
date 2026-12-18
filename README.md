@@ -11,9 +11,9 @@ npm run dev
 
 Firebase 환경 변수는 `.env.example`을 참고해 설정합니다.
 
-## 관리자 계정 삭제 설정
+## 회원가입과 계정 관리 설정
 
-관리자가 다른 회원을 삭제할 때 Firebase Authentication 계정까지 함께 지우려면
+회원가입과 본인 계정 삭제를 서버에서 처리하려면
 Firebase 콘솔의 **프로젝트 설정 → 서비스 계정 → 새 비공개 키 생성**에서 받은 값을
 Vercel 프로젝트의 Environment Variables에 아래 이름으로 등록합니다.
 
@@ -21,29 +21,26 @@ Vercel 프로젝트의 Environment Variables에 아래 이름으로 등록합니
 - `FIREBASE_ADMIN_CLIENT_EMAIL`
 - `FIREBASE_ADMIN_PRIVATE_KEY`
 
-비공개 키는 JSON 파일의 `private_key` 전체 값을 입력합니다. 이미 회원 목록에서만
-삭제되어 재가입할 수 없는 학번은 회원 탭 아래의 **가입 정보 초기화**에서 정리할 수
-있습니다.
+비공개 키는 JSON 파일의 `private_key` 전체 값을 입력합니다.
+회원은 자신의 이름과 입부 학기를 수정하거나 계정 삭제·탈퇴를 선택할 수 있습니다.
+학번은 로그인 식별자로 사용합니다.
 
 ## 개발·유지보수 안내
 
 - `app/page.tsx`: 로그인 상태, 회원·습사 데이터와 Firestore 동기화, 상위 화면 연결. 기존 코드가 커서 새 기능은 가능한 한 별도 컴포넌트/순수 함수로 분리합니다.
 - `app/components/`: 화면 단위 UI. 화살 재고의 선택 동작은 `ArrowInventory.tsx`, 장비 카드 공통 UI는 `EquipmentCard.tsx`에 있습니다.
-- `lib/members.ts`: 회원 타입과 학기별 등급, 직책별 고정 팀 규칙의 단일 기준입니다.
-- `lib/memberDisplay.ts`: 회원 등급·팀·직책의 **공통 표시 규칙**. 팀장은 직책명만, 일반 팀원은 `등급-팀`, 무소속은 등급만 표시합니다. 역할 탭의 팀 구성 UI는 이 규칙과 별개입니다.
+- `lib/members.ts`: 한국 시간 기준 3월 1일, 9월 1일에 현재 학기를 자동 계산하고 입부 학기에 따라 등급을 정합니다.
+- 회원은 팀·직책·관리자 구분 없이 사용합니다. 장비와 명예의 전당은 모든 로그인 회원이 관리합니다.
+- `app/api/members/[studentId]/route.ts`: 본인 정보 수정, 계정 삭제와 탈퇴를 처리합니다.
 - `lib/equipment.ts`: 활·화살 데이터 타입, 화살 분류, 일괄 삭제 검증. 여러 분류의 화살을 함께 선택할 수 있지만 대여·분실·손상 장비와 대여 기록에 연결된 장비는 삭제할 수 없습니다.
 - 장비 상세의 `분실`·`손상`은 대여 중인 경우 대여 기록의 비고도 함께 갱신합니다. `분실물 회수`·`수리 완료` 뒤에도 대여가 진행 중이라면 장비는 다시 `대여 중`으로 돌아갑니다. 과거의 수동 대여 불가능 설정은 기존 장비에서만 해제할 수 있습니다.
 - 장비 삭제는 화면에서만 걸러서는 안 됩니다. `app/page.tsx`의 Firestore 트랜잭션에서 최신 데이터로 다시 검증합니다.
 - 기능 변경 시 `npm test`를 실행합니다. 이 명령은 프로덕션 빌드와 `tests/`의 도메인 테스트를 모두 수행합니다.
 
-### 회원가입 허용 명단
+### 회원가입과 보안 규칙
 
-- 신규 회원은 관리자가 회원 탭 하단의 **회원가입 허용 명단**에 이름과 학번을 먼저 등록해야 가입할 수 있습니다.
-- `/api/register`가 Firebase Admin SDK로 이름·학번을 다시 검증한 뒤 Authentication 계정과 회원 레코드를 함께 만듭니다. 클라이언트 화면만 우회해서 임의 계정을 만드는 방식은 허용하지 않습니다.
-- 사용한 허용 항목에는 `usedAt`, `usedBy`가 기록되어 다시 사용할 수 없습니다. 명단 변경도 `/api/admin/signup-permissions`에서 관리자 권한을 재검증합니다.
-- 이 기능에도 `FIREBASE_ADMIN_*` 환경 변수 3개가 필요합니다.
-- 허용 명단 정규화와 검증 규칙은 `lib/signupPermissions.ts`에 있습니다.
-- 일반 브라우저가 허용 명단을 바꾸지 못하게 `firestore.rules`도 함께 배포해야 합니다: `firebase deploy --only firestore:rules`.
+- `/api/register`에서 가입 정보를 검증하고 Authentication 계정과 회원 레코드를 함께 만듭니다.
+- 회원 데이터와 탈퇴 기록은 서버에서만 변경합니다. 웹 배포 후 `firebase deploy --only firestore:rules`로 보안 규칙도 배포합니다.
 
 ### 홍보 홈 외부 제작
 

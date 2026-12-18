@@ -1318,7 +1318,7 @@ main {
   font-size: 8px;
 }
 .member-list > div {
-  grid-template-columns: 34px minmax(70px, 1fr) 62px auto;
+  grid-template-columns: 34px minmax(70px, 1fr) auto;
   padding: 13px 11px;
   gap: 7px;
 }
