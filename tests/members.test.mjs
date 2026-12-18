@@ -4,6 +4,7 @@ import {
   gradeFor,
   currentKoreanTerm,
   normalizeClubMember,
+  memberIdForIdentity,
   validMemberTerm,
 } from "../lib/members.ts";
 
@@ -11,6 +12,19 @@ test("member grade follows join term and current term", () => {
   assert.equal(gradeFor("26-2", "26-2"), "예비신사");
   assert.equal(gradeFor("26-1", "26-2"), "신사");
   assert.equal(gradeFor("25-2", "26-2"), "구사");
+});
+
+test("Google accounts are identified by Firebase UID and linked legacy accounts retain their IDs", () => {
+  const members = [
+    { id: "123", authUid: "linked-uid" },
+    { id: "456" },
+    { id: "google-new-uid", authUid: "new-uid" },
+  ];
+  assert.equal(memberIdForIdentity(members, "linked-uid", "user@gmail.com"), "123");
+  assert.equal(memberIdForIdentity(members, "new-uid", "new@gmail.com"), "google-new-uid");
+  assert.equal(memberIdForIdentity(members, "old-uid", "456@simgunghoe.local"), "456");
+  assert.equal(memberIdForIdentity(members, "other-uid", "123@simgunghoe.local"), "google-other-uid");
+  assert.equal(memberIdForIdentity(members, "another-uid", "456@gmail.com"), "google-another-uid");
 });
 
 test("Korean semesters switch at midnight in Seoul", () => {

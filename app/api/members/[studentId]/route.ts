@@ -23,12 +23,15 @@ export async function PATCH(request: NextRequest, context: Context) {
     if (!name || name.length > 100 || !validMemberTerm(joinTerm) || termIndex(joinTerm) > termIndex(term)) {
       return NextResponse.json({ error: "이름과 입부 학기를 확인해주세요." }, { status: 400 });
     }
-    const member = normalizeClubMember({ id: studentId, name, joinTerm }, term);
     await auth.adminDb.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(auth.clubRef);
       const members = (snapshot.data()?.members || []) as ClubMember[];
       if (!members.some((item) => item.id === studentId)) throw new Error("회원 정보를 찾을 수 없어요.");
-      transaction.update(auth.clubRef, { members: members.map((item) => item.id === studentId ? member : item) });
+      transaction.update(auth.clubRef, {
+        members: members.map((item) => item.id === studentId
+          ? normalizeClubMember({ id: studentId, authUid: item.authUid || auth.uid, name, joinTerm }, term)
+          : item),
+      });
     });
     return NextResponse.json({ ok: true });
   } catch (error) {

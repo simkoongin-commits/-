@@ -1,4 +1,17 @@
 {
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "심궁회",
+        "supportEmail": "simkoongin@gmail.com",
+        "authorizedRedirectUris": [
+          "https://simkoong.vercel.app",
+          "https://simkoong-scheduler-2026.firebaseapp.com/__/auth/handler"
+        ]
+      }
+    }
+  },
   "firestore": {
     "rules": "firestore.rules"
   },

@@ -1,7 +1,8 @@
-import { currentKoreanTerm, gradeFor } from "@/lib/members";
+import { currentKoreanTerm, gradeFor, memberIdForIdentity } from "@/lib/members";
 
 export type StoredMember = {
   id: string;
+  authUid?: string;
   name?: string;
   grade?: "예비신사" | "신사" | "구사";
   joinTerm?: string;
@@ -30,19 +31,20 @@ export const authenticatedMember = async (authorization: string | null) => {
   if (!token) return null;
   const { adminAuth, adminDb } = await getAdminServices();
   const decoded = await adminAuth.verifyIdToken(token);
-  const studentId = decoded.email?.match(/^(\d+)@simgunghoe\.local$/)?.[1];
-  if (!studentId) return null;
   const clubRef = adminDb.collection("clubs").doc("simgunghoe");
   const snapshot = await clubRef.get();
   const members = ((snapshot.data()?.members || []) as StoredMember[]).map((member) => ({
     id: member.id,
+    authUid: member.authUid,
     name: member.name,
     joinTerm: member.joinTerm,
     grade: gradeFor(member.joinTerm || currentKoreanTerm(), currentKoreanTerm()),
   }));
+  const studentId = memberIdForIdentity(members, decoded.uid, decoded.email);
   return {
     uid: decoded.uid,
     studentId,
+    signInProvider: decoded.firebase.sign_in_provider,
     adminAuth,
     adminDb,
     clubRef,

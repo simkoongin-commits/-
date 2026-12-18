@@ -1,69 +1,55 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminServices } from "@/app/lib/firebaseAdmin";
-import { currentKoreanTerm, gradeFor, termIndex } from "@/lib/members";
-import { validTerm } from "@/lib/membershipHistory";
+import { authenticatedMember } from "@/app/lib/firebaseAdmin";
+import { currentKoreanTerm, googleMemberId, normalizeClubMember, termIndex, validMemberTerm, type ClubMember } from "@/lib/members";
 import { normalizeSignupName } from "@/lib/signupPermissions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  let createdUid = "";
   try {
-    const body = await request.json() as Partial<{
-      studentId: string;
-      password: string;
-      name: string;
-      joinTerm: string;
-    }>;
-    const studentId = body.studentId?.trim() || "";
-    const password = body.password || "";
-    const name = normalizeSignupName(body.name || "");
-    const joinTerm = body.joinTerm?.trim() || "";
-    const currentTerm = currentKoreanTerm();
-    if (!/^\d+$/.test(studentId) || password.length < 6 || !name || !validTerm(joinTerm) || termIndex(joinTerm) > termIndex(currentTerm)) {
-      return NextResponse.json({ error: "가입 정보를 다시 확인해주세요." }, { status: 400 });
+    const auth = await authenticatedMember(request.headers.get("authorization"));
+    if (!auth || auth.signInProvider !== "google.com") {
+      return NextResponse.json({ error: "Google 로그인을 먼저 해주세요." }, { status: 401 });
     }
-
-    const { adminAuth, adminDb } = await getAdminServices();
-    const clubRef = adminDb.collection("clubs").doc("simgunghoe");
-    const user = await adminAuth.createUser({
-      email: `${studentId}@simgunghoe.local`,
-      password,
-      displayName: name,
-    });
-    createdUid = user.uid;
-    await adminDb.runTransaction(async (transaction) => {
-      const snapshot = await transaction.get(clubRef);
-      const data = snapshot.data() || {};
-      const members = Array.isArray(data.members) ? data.members : [];
-      if (members.some((member) => member?.id === studentId)) throw new Error("duplicate-member");
-      const member = {
-        id: studentId,
-        name,
-        joinTerm,
-        grade: gradeFor(joinTerm, currentTerm),
-      };
-      transaction.set(clubRef, {
-        members: [...members, member],
-      }, { merge: true });
+    const body = await request.json().catch(() => ({}));
+    const name = typeof body.name === "string" ? normalizeSignupName(body.name) : "";
+    const joinTerm = body.joinTerm;
+    const term = currentKoreanTerm();
+    if (!name || name.length > 100 || !validMemberTerm(joinTerm) || termIndex(joinTerm) > termIndex(term)) {
+      return NextResponse.json({ error: "이름과 입부 학기를 확인해주세요." }, { status: 400 });
+    }
+    await auth.adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(auth.clubRef);
+      const members = (snapshot.data()?.members || []) as ClubMember[];
+      if (auth.member || members.some((member) => member.authUid === auth.uid || member.id === googleMemberId(auth.uid))) return;
+      const member = normalizeClubMember({ id: googleMemberId(auth.uid), authUid: auth.uid, name, joinTerm }, term);
+      transaction.set(auth.clubRef, { members: [...members, member] }, { merge: true });
     });
     return NextResponse.json({ ok: true });
   } catch (error) {
-    if (createdUid) {
-      try {
-        const { adminAuth } = await getAdminServices();
-        await adminAuth.deleteUser(createdUid);
-      } catch (rollbackError) {
-        console.error("Registration rollback failed", rollbackError);
-      }
-    }
-    const code = (error as { code?: string }).code;
-    const message = error instanceof Error ? error.message : "";
-    if (code === "auth/email-already-exists" || message === "duplicate-member") {
-      return NextResponse.json({ error: "이미 가입된 학번입니다. 로그인해주세요." }, { status: 409 });
-    }
-    console.error("Member registration failed", error);
+    console.error("Google member registration failed", error);
     return NextResponse.json({ error: "회원가입을 완료하지 못했어요. 잠시 후 다시 시도해주세요." }, { status: 500 });
+  }
+}
+
+// Preserve the legacy member ID and Firebase UID before linking Google.
+export async function PATCH(request: NextRequest) {
+  try {
+    const auth = await authenticatedMember(request.headers.get("authorization"));
+    if (!auth?.member) return NextResponse.json({ error: "기존 계정으로 로그인해주세요." }, { status: 403 });
+    await auth.adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(auth.clubRef);
+      const members = (snapshot.data()?.members || []) as ClubMember[];
+      const target = members.find((member) => member.id === auth.studentId);
+      if (!target || (target.authUid && target.authUid !== auth.uid)) throw new Error("회원 정보를 찾을 수 없어요.");
+      transaction.update(auth.clubRef, {
+        members: members.map((member) => member.id === target.id ? { ...member, authUid: auth.uid } : member),
+      });
+    });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Member account binding failed", error);
+    return NextResponse.json({ error: "계정을 연결하지 못했어요. 다시 시도해주세요." }, { status: 500 });
   }
 }

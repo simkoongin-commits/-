@@ -4,9 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   browserLocalPersistence,
+  GoogleAuthProvider,
+  linkWithPopup,
   onAuthStateChanged,
   setPersistence,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
 } from "firebase/auth";
 import {
@@ -39,7 +42,7 @@ import {
 } from "@/lib/practiceStats";
 import { nextTerm, termOrder, validTerm } from "@/lib/membershipHistory";
 import { memberDisplayLabel } from "@/lib/memberDisplay";
-import { currentKoreanTerm, gradeFor, normalizeClubMember, type ClubMember } from "@/lib/members";
+import { currentKoreanTerm, gradeFor, memberIdForIdentity, normalizeClubMember, type ClubMember } from "@/lib/members";
 
 const EquipmentManagement = dynamic(() => import("@/app/components/EquipmentManagement"));
 const HeartFive = dynamic(() => import("@/app/components/HeartFive"));
@@ -252,170 +255,86 @@ function announcement(p: Practice, formats: CopyFormats) {
   );
 }
 
-const authEmail = (studentId: string) => `${studentId.trim()}@simgunghoe.local`;
-function LoginScreen({
-  error,
-  onRegister,
-  initialMode = "login",
-  onClose,
-}: {
-  error?: string;
-  onRegister: (details: {
-    studentId: string;
-    password: string;
-    name: string;
-    joinTerm: string;
-  }) => Promise<void>;
-  initialMode?: "login" | "signup";
-  onClose?: () => void;
-}) {
+function LoginScreen({ error }: { error?: string }) {
+  const [legacy, setLegacy] = useState(false);
   const [studentId, setStudentId] = useState("");
   const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [joinTerm, setJoinTerm] = useState(currentKoreanTerm);
-  const [mode, setMode] = useState<"login" | "signup">(initialMode);
-  const [message, setMessage] = useState(error || "");
+  const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const login = async (e: React.FormEvent) => {
-    e.preventDefault();
+  async function login(event: React.FormEvent, useLegacy: boolean) {
+    event.preventDefault();
     setSubmitting(true);
     setMessage("");
     try {
       await setPersistence(auth, browserLocalPersistence);
-      await signInWithEmailAndPassword(auth, authEmail(studentId), password);
-    } catch (loginError: unknown) {
-      const code =
-        typeof loginError === "object" && loginError && "code" in loginError
-          ? String(loginError.code)
-          : "";
-      console.error("Login failed", code);
-      if (code === "auth/network-request-failed")
-        setMessage("네트워크 연결을 확인한 뒤 다시 시도해주세요.");
-      else if (code === "auth/too-many-requests")
-        setMessage("로그인 시도가 너무 많아요. 잠시 후 다시 시도해주세요.");
-      else if (code === "auth/operation-not-allowed")
-        setMessage("현재 로그인이 비활성화되어 있어요.");
-      else setMessage("학번 또는 비밀번호를 다시 확인해주세요.");
+      if (useLegacy) {
+        await signInWithEmailAndPassword(auth, `${studentId.trim()}@simgunghoe.local`, password);
+      } else {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        await signInWithPopup(auth, provider);
+      }
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
+      setMessage(useLegacy ? "기존 학번 또는 비밀번호를 다시 확인해주세요." :
+        code === "auth/popup-blocked" ? "팝업을 허용한 뒤 다시 시도해주세요." :
+        "Google 로그인에 실패했어요. 잠시 후 다시 시도해주세요.");
     } finally {
       setSubmitting(false);
     }
-  };
-  const register = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password.length < 6) {
-      setMessage("비밀번호는 6자리 이상 입력해주세요.");
-      return;
-    }
-    setSubmitting(true);
-    setMessage("");
-    try {
-      await onRegister({ studentId, password, name, joinTerm });
-    } catch (registrationError: unknown) {
-      const code =
-        typeof registrationError === "object" &&
-        registrationError &&
-        "code" in registrationError
-          ? String(registrationError.code)
-          : "";
-      setMessage(registrationError instanceof Error
-        ? registrationError.message
-        : code === "auth/email-already-in-use"
-          ? "이미 가입된 학번입니다. 로그인해주세요."
-          : "회원가입을 완료하지 못했어요. 잠시 후 다시 시도해주세요.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  }
   return (
     <main className="login-screen">
       <section className="login-card">
-        {onClose && (
-          <button
-            className="login-close"
-            onClick={onClose}
-            aria-label="홍보 페이지로 돌아가기"
-          >
-            ×
-          </button>
-        )}
-        <span className="brandmark">
-          <img src="/hanyang-mark.png" alt="한양대학교 마크" />
-        </span>
+        <span className="brandmark"><img src="/hanyang-mark.png" alt="한양대학교 마크" /></span>
         <p className="eyebrow">한양대학교 국궁동아리</p>
-        <h1>
-          심궁회
-          <br />
-          <em>회원 전용</em>
-        </h1>
-        <p>
-          {mode === "login"
-            ? "학번과 비밀번호로 로그인해주세요."
-            : "이름과 학번, 비밀번호를 입력해 가입해주세요."}
-        </p>
-        <p className="login-search-copy">
-          심궁앱(심쿵앱)은 한양대학교 국궁동아리 심궁회의 회원 전용 웹앱입니다.
-        </p>
-        <form onSubmit={mode === "login" ? login : register}>
-          <label>
-            학번
-            <input
-              value={studentId}
-              onChange={(e) => setStudentId(e.target.value.replace(/\D/g, ""))}
-              inputMode="numeric"
-              maxLength={10}
-              placeholder="2026000000"
-              required
-            />
-          </label>
-          {mode === "signup" && (
-            <>
-              <label>
-                이름
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="이름"
-                  required
-                />
-              </label>
-              <label>
-                입부 시기
-                <input
-                  value={joinTerm}
-                  onChange={(e) => setJoinTerm(e.target.value)}
-                  placeholder="예: 26-2"
-                  pattern="[0-9]{2}-[12]"
-                  required
-                />
-              </label>
-            </>
-          )}
-          <label>
-            비밀번호
-            <input
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              type="password"
-              placeholder="비밀번호"
-              minLength={mode === "signup" ? 6 : undefined}
-              required
-            />
-            {mode === "signup" && <small className="field-hint">6자리 이상 입력해주세요.</small>}
-          </label>
-          {message && <small className="login-error">{message}</small>}
-          <button className="primary" disabled={submitting}>
-            {submitting ? "처리 중" : mode === "login" ? "로그인" : "회원가입"}
-          </button>
-          <button
-            className="text-button"
-            type="button"
-            onClick={() => {
-              setMode(mode === "login" ? "signup" : "login");
-              setMessage("");
-            }}
-          >
-            {mode === "login" ? "회원가입" : "로그인"}
-          </button>
+        <h1>심궁회<br /><em>회원 전용</em></h1>
+        <p>Google 계정으로 간편하게 시작하세요.</p>
+        <p className="login-search-copy">심궁앱(심쿵앱)은 한양대학교 국궁동아리 심궁회의 회원 전용 웹앱입니다.</p>
+        <form onSubmit={(event) => void login(event, false)}>
+          <button className="primary" disabled={submitting}>Google로 시작하기</button>
+        </form>
+        <button className="text-button" onClick={() => setLegacy(!legacy)} disabled={submitting}>기존 계정으로 로그인</button>
+        {legacy && <form onSubmit={(event) => void login(event, true)}>
+          <label>기존 학번<input value={studentId} onChange={(event) => setStudentId(event.target.value.replace(/\D/g, ""))} inputMode="numeric" required /></label>
+          <label>기존 비밀번호<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+          <button className="primary" disabled={submitting}>기존 계정 로그인</button>
+        </form>}
+        {(message || error) && <small className="login-error" role="alert">{message || error}</small>}
+      </section>
+    </main>
+  );
+}
+
+function GoogleRegistration({ user, onRegister }: {
+  user: User;
+  onRegister: (name: string, joinTerm: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(user.displayName || "");
+  const [joinTerm, setJoinTerm] = useState(currentKoreanTerm);
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  return (
+    <main className="login-screen">
+      <section className="login-card">
+        <span className="brandmark"><img src="/hanyang-mark.png" alt="한양대학교 마크" /></span>
+        <h1>회원가입</h1>
+        <p>이름과 입부 학기를 입력해주세요.</p>
+        <p className="login-search-copy">기존 회원은 기존 계정으로 로그인한 후 내 프로필에서 Google 계정을 연결하면 이전 기록을 이어서 사용할 수 있어요.</p>
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          setMessage("");
+          setSubmitting(true);
+          try { await onRegister(name, joinTerm); }
+          catch (error) { setMessage(error instanceof Error ? error.message : "가입하지 못했어요."); }
+          finally { setSubmitting(false); }
+        }}>
+          <label>이름<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
+          <label>입부 학기<input value={joinTerm} onChange={(event) => setJoinTerm(event.target.value)} pattern="[0-9]{2}-[12]" placeholder="예: 26-2" required /></label>
+          {message && <small className="login-error" role="alert">{message}</small>}
+          <button className="primary" disabled={submitting}>{submitting ? "가입 중…" : "가입하기"}</button>
+          <button type="button" className="text-button" disabled={submitting} onClick={() => void signOut(auth)}>다른 계정으로 로그인</button>
         </form>
       </section>
     </main>
@@ -445,6 +364,8 @@ export default function Home() {
   const clubMembers = useMemo(() => storedMembers.map((member) => normalizeClubMember(member, currentTerm)), [storedMembers, currentTerm]);
   const session = normalizeClubMember(storedSession, currentTerm);
   const [ready, setReady] = useState(false);
+  const [needsRegistration, setNeedsRegistration] = useState(false);
+  const [googleLinked, setGoogleLinked] = useState(false);
   const [authUser, setAuthUser] = useState<User | null | undefined>(undefined);
   const [cloudLoadTimedOut, setCloudLoadTimedOut] = useState(false);
   const [accessError, setAccessError] = useState("");
@@ -460,17 +381,23 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
   const menuPanelRef = useRef<HTMLElement>(null);
-  const registrationInProgress = useRef(false);
   const deletionInProgress = useRef(false);
   const initializedMemberViewFor = useRef("");
   const appHistoryInitialized = useRef(false);
   const applyingHistory = useRef(false);
   useEffect(() => {
     let authResolved = false;
+    let activeUid: string | undefined;
     const resolveAuth = (user: User | null) => {
       authResolved = true;
+      if (activeUid !== user?.uid) {
+        setReady(false);
+        setNeedsRegistration(false);
+        activeUid = user?.uid;
+      }
       setCloudLoadTimedOut(false);
       setAuthUser(user);
+      setGoogleLinked(Boolean(user?.providerData.some((provider) => provider.providerId === "google.com")));
       if (user) setAccessError("");
     };
     const unsubscribe = onAuthStateChanged(auth, resolveAuth, () => resolveAuth(null));
@@ -566,16 +493,41 @@ export default function Home() {
     }, 10000);
     const unsubscribe = onSnapshot(
       clubDoc,
+      { includeMetadataChanges: true },
       (snapshot) => {
-        window.clearTimeout(loadingFallback);
-        setCloudLoadTimedOut(false);
+        if (!snapshot.metadata.fromCache) {
+          window.clearTimeout(loadingFallback);
+          setCloudLoadTimedOut(false);
+        }
         if (!snapshot.exists()) {
-          if (registrationInProgress.current || deletionInProgress.current) return;
+          if (snapshot.metadata.fromCache || deletionInProgress.current) return;
+          if (authUser.providerData.some((provider) => provider.providerId === "google.com")) {
+            setNeedsRegistration(true);
+            setReady(false);
+            return;
+          }
           setAccessError("회원 정보를 찾을 수 없어요. 다시 가입해주세요.");
           void signOut(auth);
           return;
         }
         const data = snapshot.data();
+        const term = currentKoreanTerm();
+        const members = Array.isArray(data.members)
+          ? (data.members as Member[]).map((member) => normalizeClubMember(member, term))
+          : [];
+        const memberId = memberIdForIdentity(members, authUser.uid, authUser.email);
+        const member = members.find((item) => item.id === memberId);
+        if (!member) {
+          if (snapshot.metadata.fromCache || deletionInProgress.current) return;
+          if (authUser.providerData.some((provider) => provider.providerId === "google.com")) {
+            setNeedsRegistration(true);
+            setReady(false);
+            return;
+          }
+          setAccessError("등록된 회원 정보를 찾지 못했어요.");
+          void signOut(auth);
+          return;
+        }
         const storedEquipment = Array.isArray(data.equipment) ? data.equipment as Equipment[] : [];
         const storedPractices = preparePractices(data.practices);
         const storedArchives = Array.isArray(data.archivedPractices) ? (data.archivedPractices as ArchivedPractice[]).map(calendarArchive) : [];
@@ -586,18 +538,6 @@ export default function Home() {
         const indexedEquipment = assignBowIndexes(storedEquipment);
         if (JSON.stringify(indexedEquipment) !== JSON.stringify(storedEquipment)) {
           void setDoc(clubDoc, { equipment: indexedEquipment }, { merge: true });
-        }
-        const term = currentKoreanTerm();
-        const members = Array.isArray(data.members)
-          ? (data.members as Member[]).map((member) => normalizeClubMember(member, term))
-          : [];
-        const studentId = authUser.email?.split("@")[0];
-        const member = members.find((m) => m.id === studentId);
-        if (!member) {
-          if (registrationInProgress.current || deletionInProgress.current) return;
-          setAccessError("등록된 회원이 아닙니다. 회원가입을 확인해주세요.");
-          void signOut(auth);
-          return;
         }
         const next = {
           practices: storedPractices,
@@ -620,6 +560,9 @@ export default function Home() {
         setEquipmentRentals(next.equipmentRentals);
         setPracticePlaces(next.practicePlaces);
         setSession(member);
+        setNeedsRegistration(false);
+        window.clearTimeout(loadingFallback);
+        setCloudLoadTimedOut(false);
         if (initializedMemberViewFor.current !== authUser.uid) {
           initializedMemberViewFor.current = authUser.uid;
           setView("heartFive");
@@ -686,31 +629,16 @@ export default function Home() {
     const timer = window.setInterval(() => void archiveExpired(), 15 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [ready, authUser]);
-  const registerMember = async ({
-    studentId,
-    password,
-    name,
-    joinTerm,
-  }: {
-    studentId: string;
-    password: string;
-    name: string;
-    joinTerm: string;
-  }) => {
-    registrationInProgress.current = true;
-    try {
-      await setPersistence(auth, browserLocalPersistence);
-      const response = await fetch("/api/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentId, password, name, joinTerm }),
-      });
-      const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(result.error || "회원가입을 완료하지 못했어요.");
-      await signInWithEmailAndPassword(auth, authEmail(studentId), password);
-    } finally {
-      registrationInProgress.current = false;
-    }
+  const registerMember = async (name: string, joinTerm: string) => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error("Google 로그인을 먼저 해주세요.");
+    const response = await fetch("/api/register", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name, joinTerm }),
+    });
+    const result = await response.json().catch(() => ({})) as { error?: string };
+    if (!response.ok) throw new Error(result.error || "회원가입을 완료하지 못했어요.");
   };
   const [today] = useState(() => new Date());
   const visible = useMemo(
@@ -751,12 +679,10 @@ export default function Home() {
     );
   if (!authUser)
     return (
-      <LoginScreen
-        error={accessError}
-        onRegister={registerMember}
-        initialMode="login"
-      />
+      <LoginScreen error={accessError} />
     );
+  if (needsRegistration)
+    return <GoogleRegistration key={authUser.uid} user={authUser} onRegister={registerMember} />;
   if (!ready)
     return (
       <main className="login-screen">
@@ -795,6 +721,28 @@ export default function Home() {
   const notify = (message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(""), 1900);
+  };
+  const linkGoogleAccount = async () => {
+    const user = auth.currentUser;
+    if (!user) throw new Error("다시 로그인해주세요.");
+    const token = await user.getIdToken();
+    const response = await fetch("/api/register", {
+      method: "PATCH", headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error("기존 계정을 확인하지 못했어요.");
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      await linkWithPopup(user, provider);
+      await user.getIdToken(true);
+      setGoogleLinked(true);
+      notify("Google 계정을 연결했어요.");
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      throw new Error(code === "auth/credential-already-in-use" || code === "auth/email-already-in-use"
+        ? "이미 다른 계정에 연결된 Google 계정이에요."
+        : "Google 계정 연결에 실패했어요. 다시 시도해주세요.");
+    }
   };
   const persistHallOfFame = async (rank: HallRank, name: string, action: "add" | "remove") => {
     const clubRef = doc(db, "clubs", "simgunghoe");
@@ -1699,6 +1647,8 @@ export default function Home() {
         <ProfilePanel
           member={session}
           currentTerm={currentTerm}
+          googleLinked={googleLinked}
+          onLinkGoogle={linkGoogleAccount}
           onClose={() => setProfileOpen(false)}
           onSave={saveOwnProfile}
           onWithdraw={() => { setProfileOpen(false); openDeletion(session); }}
@@ -1757,15 +1707,19 @@ export default function Home() {
   );
 }
 
-function ProfilePanel({ member, currentTerm, onClose, onSave, onWithdraw }: {
+function ProfilePanel({ member, currentTerm, googleLinked, onLinkGoogle, onClose, onSave, onWithdraw }: {
   member: Member;
   currentTerm: string;
+  googleLinked: boolean;
+  onLinkGoogle: () => Promise<void>;
   onClose: () => void;
   onSave: (member: Member) => Promise<void>;
   onWithdraw: () => void;
 }) {
   const [draft, setDraft] = useState(member);
   const [saving, setSaving] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState("");
   return (
     <dialog open className="modal-back">
       <form className="modal profile-sheet" onSubmit={async (event) => {
@@ -1778,12 +1732,19 @@ function ProfilePanel({ member, currentTerm, onClose, onSave, onWithdraw }: {
           <button type="button" onClick={onClose}>×</button>
         </div>
         <div className="profile-body">
-          <label>학번<input value={member.id} readOnly /></label>
           <label>이름<input value={draft.name} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label>입부 학기<input value={draft.joinTerm} pattern="[0-9]{2}-[12]" required onChange={(event) => setDraft({ ...draft, joinTerm: event.target.value })} /></label>
           <div className="grade-preview"><span>자동 지정 등급</span><b>{gradeFor(draft.joinTerm, currentTerm)}</b></div>
           <button className="sheet-close" disabled={saving}>{saving ? "저장 중…" : "정보 저장"}</button>
         </div>
+        {!googleLinked && <button type="button" className="sheet-close" disabled={linking} onClick={async () => {
+          setLinking(true);
+          setLinkError("");
+          try { await onLinkGoogle(); }
+          catch (error) { setLinkError(error instanceof Error ? error.message : "계정 연결에 실패했어요."); }
+          finally { setLinking(false); }
+        }}>{linking ? "연결 중…" : "Google 계정 연결"}</button>}
+        {linkError && <p className="login-error" role="alert">{linkError}</p>}
         <button type="button" className="relinquish withdraw" onClick={onWithdraw}>계정 탈퇴</button>
       </form>
     </dialog>
