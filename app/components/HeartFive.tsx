@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toPng } from "html-to-image";
 import { auth } from "@/lib/firebase";
+import { normalizePlaceName } from "@/lib/practicePlaces";
 import {
   directions,
   koreanToday,
@@ -128,7 +129,66 @@ function ShotSummary({ shots }: { shots: readonly ShotMark[] }) {
   </div>;
 }
 
-export default function HeartFive({ places }: { places: string[] }) {
+function PlaceSelector({ places, value, onSelect, onAddPlace, disabled }: {
+  places: string[];
+  value: string;
+  onSelect: (place: string) => void;
+  onAddPlace: (input: string) => Promise<string>;
+  disabled?: boolean;
+}) {
+  const [showInput, setShowInput] = useState(false);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const selectLatest = useRef(onSelect);
+  useEffect(() => { selectLatest.current = onSelect; }, [onSelect]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const add = async () => {
+    if (saving || disabled || !normalizePlaceName(input)) return;
+    setSaving(true);
+    setError("");
+    try {
+      const place = await onAddPlace(input);
+      if (!mounted.current) return;
+      selectLatest.current(place);
+      setShowInput(false);
+      setInput("");
+    } catch (error) {
+      if (mounted.current) setError(error instanceof Error ? error.message : "장소를 저장하지 못했어요.");
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  };
+  return <div className="heart-place-selector">
+    <div className="heart-place-row">
+      <label>장소<select value={value} disabled={saving || disabled} onChange={(event) => onSelect(event.target.value)}>
+        {!value && <option value="" disabled>장소 선택</option>}
+        {value && !places.includes(value) && <option value={value}>{value}</option>}
+        {places.map((place) => <option key={place} value={place}>{place}</option>)}
+      </select></label>
+      <button type="button" className="place-manage-button" disabled={saving || disabled} aria-expanded={showInput} onClick={() => {
+        setShowInput((current) => !current);
+        setError("");
+      }}>장소 추가</button>
+    </div>
+    {showInput && <div className="heart-place-input">
+      <div className="heart-place-row">
+        <input aria-label="새 장소 이름" placeholder="새 장소 이름" maxLength={100} value={input} disabled={saving || disabled}
+          onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void add(); }
+          }} />
+        <button type="button" className="place-manage-button" disabled={saving || disabled || !normalizePlaceName(input)} onClick={() => void add()}>{saving ? "저장 중…" : "추가"}</button>
+      </div>
+      {error && <small className="heart-error" role="alert">{error}</small>}
+    </div>}
+  </div>;
+}
+
+export default function HeartFive({ places, onAddPlace }: { places: string[]; onAddPlace: (input: string) => Promise<string> }) {
   const [cached] = useState(() => readRecordCache());
   const cachedDraft = cached.records.find((record) => record.own && !record.finalized && record.shots);
   const [tab, setTab] = useState<"records" | "statistics">("records");
@@ -217,6 +277,14 @@ export default function HeartFive({ places }: { places: string[] }) {
     }).catch((error) => {
       if (version === saveVersion.current) { setSaveStatus("failed"); setMessage(error instanceof Error ? error.message : "자동저장에 실패했습니다."); }
     });
+  };
+
+  const selectPlace = (nextPlace: string) => {
+    setPlace(nextPlace);
+    // Finalized records can only be saved in complete rounds.
+    if (inlineEditingId === null || shots.length % 5 === 0) {
+      persist(shots, date, nextPlace, mode, inlineEditingId !== null);
+    }
   };
 
   const startNew = () => {
@@ -363,7 +431,11 @@ export default function HeartFive({ places }: { places: string[] }) {
       </button>
       {expanded && record.shots && <div className="heart-card-detail">
         {editingInline ? <div className="heart-inline-editor">
-          <div className="heart-editor-head"><label>기록 날짜 <input type="date" value={date} onChange={(event) => { const nextDate = event.target.value; if (!nextDate) return; setDate(nextDate); persist(shots, nextDate, place, mode, true); }} /></label><label>장소<select value={place} onChange={(event) => { setPlace(event.target.value); persist(shots, date, event.target.value, mode, true); }}>{place && !places.includes(place) && <option value={place}>{place} (기존 장소)</option>}{places.map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label>구분<select value={mode} onChange={(event) => { const nextMode = event.target.value as PracticeMode; setMode(nextMode); persist(shots, date, place, nextMode, true); }}><option value="원사">원사</option><option value="근사">근사</option></select></label></div>
+          <div className="heart-editor-head">
+            <label>기록 날짜 <input type="date" value={date} onChange={(event) => { const nextDate = event.target.value; if (!nextDate) return; setDate(nextDate); persist(shots, nextDate, place, mode, true); }} /></label>
+            <label>구분<select value={mode} onChange={(event) => { const nextMode = event.target.value as PracticeMode; setMode(nextMode); persist(shots, date, place, nextMode, true); }}><option value="원사">원사</option><option value="근사">근사</option></select></label>
+            <PlaceSelector key={recordId} places={places} value={place} onSelect={selectPlace} onAddPlace={onAddPlace} />
+          </div>
           <ShotTable shots={shots} active onNext={() => { setEditingIndex(null); setPickerOpen(true); }} onEdit={(index) => { setEditingIndex(index); setPickerOpen(true); }} />
           <ShotSummary shots={shots} />
           <div className="heart-card-actions"><span className="heart-save-status" role="status">{saveStatus === "saving" ? "저장 중…" : saveStatus === "failed" ? "저장 실패" : shots.length % 5 === 0 ? "자동저장됨" : "한 순 입력 중…"}</span><button type="button" disabled={saveStatus === "saving" || shots.length % 5 !== 0} onClick={() => void finishInlineEdit(record)}>수정 완료</button></div>
@@ -388,7 +460,11 @@ export default function HeartFive({ places }: { places: string[] }) {
     {tab === "records" && <>
       <div className="heart-list-heading"><h3>내 습사 기록</h3><button type="button" className="primary" onClick={startNew}>추가</button></div>
       {adding && <div className="heart-editor">
-        <div className="heart-editor-head"><label>기록 날짜 <input type="date" min={koreanToday()} value={date} onChange={(event) => { const nextDate = event.target.value; if (!nextDate || nextDate < koreanToday()) return; setDate(nextDate); persist(shots, nextDate, place, mode); }} /></label><label>장소<select value={place} onChange={(event) => { setPlace(event.target.value); persist(shots, date, event.target.value, mode); }}>{place && !places.includes(place) && <option value={place}>{place} (기존 장소)</option>}{places.map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label>구분<select value={mode} onChange={(event) => { const nextMode = event.target.value as PracticeMode; setMode(nextMode); persist(shots, date, place, nextMode); }}><option value="원사">원사</option><option value="근사">근사</option></select></label></div>
+        <div className="heart-editor-head">
+          <label>기록 날짜 <input type="date" min={koreanToday()} value={date} onChange={(event) => { const nextDate = event.target.value; if (!nextDate || nextDate < koreanToday()) return; setDate(nextDate); persist(shots, nextDate, place, mode); }} /></label>
+          <label>구분<select value={mode} onChange={(event) => { const nextMode = event.target.value as PracticeMode; setMode(nextMode); persist(shots, date, place, nextMode); }}><option value="원사">원사</option><option value="근사">근사</option></select></label>
+          <PlaceSelector key={recordId} places={places} value={place} onSelect={selectPlace} onAddPlace={onAddPlace} />
+        </div>
         <ShotTable shots={shots} active={date >= koreanToday()} onNext={() => { setEditingIndex(null); setPickerOpen(true); }} onEdit={editMode && date >= koreanToday() ? (index) => { setEditingIndex(index); setPickerOpen(true); } : undefined} />
         <ShotSummary shots={shots} />
         <div className="heart-actions">

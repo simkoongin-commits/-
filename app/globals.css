@@ -3450,6 +3450,15 @@ button.compact { min-height: 36px; padding: 8px 10px; font-size: 12px; white-spa
 .heart-editor-head, .heart-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .heart-editor-head label, .heart-filters label { display: grid; gap: 6px; color: #4d7186; font-size: 12px; font-weight: 800; }
 .heart-editor-head input, .heart-editor-head select, .heart-filters input, .heart-filters select { min-height: 38px; padding: 6px 9px; border: 1px solid #c9dfe9; border-radius: 9px; background: #fff; color: #315f78; font: inherit; }
+.heart-editor-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.heart-editor-head > label { min-width: 0; }
+.heart-editor-head > label input, .heart-editor-head > label select { width: 100%; min-width: 0; }
+.heart-place-selector { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+.heart-place-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.heart-place-row label, .heart-place-row input, .heart-place-row select { min-width: 0; width: 100%; }
+.heart-place-row .place-manage-button { min-height: 44px; white-space: nowrap; }
+.heart-place-input { margin-top: 8px; }
+.heart-place-input .heart-error { display: block; margin-top: 6px; }
 .heart-editor-head > button, .heart-actions > button:not(.primary), .heart-filters > button { padding: 9px 12px; border: 1px solid #c9dfe9; border-radius: 9px; background: #f8fcfe; color: #557d91; font-weight: 700; }
 .heart-table-scroll { width: 100%; max-width: 100%; overflow: hidden; border: 1px solid #d5e6ed; border-radius: 12px; }
 .heart-table { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; text-align: center; }

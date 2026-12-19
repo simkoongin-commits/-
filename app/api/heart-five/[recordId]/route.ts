@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticatedMember } from "@/app/lib/firebaseAdmin";
 import { recordCollection } from "@/app/lib/heartFiveServer";
 import { isShotMark, koreanToday, parseHeartFiveRecord, type ShotMark } from "@/lib/heartFive";
-import { defaultPracticePlaces } from "@/lib/practicePlaces";
+import { normalizePracticePlaces } from "@/lib/practicePlaces";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ rec
     const place = body.place.trim();
     const clubSnapshot = await auth.clubRef.get();
     const storedPlaces = clubSnapshot.data()?.practicePlaces;
-    const availablePlaces = Array.isArray(storedPlaces) ? storedPlaces.filter((value): value is string => typeof value === "string") : defaultPracticePlaces;
+    const availablePlaces = normalizePracticePlaces(storedPlaces);
     const recordRef = recordCollection(auth.adminDb).doc(recordId);
     const today = koreanToday();
     const result = await auth.adminDb.runTransaction(async (transaction) => {

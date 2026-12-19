@@ -19,7 +19,7 @@ import {
 import dynamic from "next/dynamic";
 import { auth, db } from "@/lib/firebase";
 import type { EquipmentDraft } from "@/app/components/EquipmentManagement";
-import { defaultPracticePlaces } from "@/lib/practicePlaces";
+import { addPracticePlace, defaultPracticePlaces, normalizePracticePlaces } from "@/lib/practicePlaces";
 import {
   assignBowIndexes,
   bowGroupKey,
@@ -186,13 +186,6 @@ const seedPractices: Practice[] = [
     note: "개인 활과 장비를 챙겨주세요.",
   },
 ];
-const normalizePracticePlaces = (value: unknown, practices: Practice[] = []) => {
-  const source = Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string")
-    : [...defaultPracticePlaces, ...practices.map((practice) => practice.place)];
-  return Array.from(new Set(source.map((place) => place.trim()).filter(Boolean)))
-    .sort((a, b) => a.localeCompare(b, "ko"));
-};
 
 const koDate = (date: string) => {
   const d = new Date(`${date}T12:00:00`);
@@ -458,7 +451,7 @@ export default function Home() {
         if (data.practiceStats || JSON.stringify(data.archivedPractices || []) !== JSON.stringify(storedArchives)) {
           void setDoc(clubDoc, { practiceStats: deleteField(), archivedPractices: storedArchives }, { merge: true });
         }
-        const storedPlaces = normalizePracticePlaces(data.practicePlaces, storedPractices);
+        const storedPlaces = normalizePracticePlaces(data.practicePlaces, [...defaultPracticePlaces, ...storedPractices.map((practice) => practice.place)]);
         const indexedEquipment = assignBowIndexes(storedEquipment);
         if (JSON.stringify(indexedEquipment) !== JSON.stringify(storedEquipment)) {
           void setDoc(clubDoc, { equipment: indexedEquipment }, { merge: true });
@@ -1509,7 +1502,21 @@ export default function Home() {
         />
       )}
       {view === "heartFive" && (
-        <HeartFive places={practicePlaces} />
+        <HeartFive places={practicePlaces} onAddPlace={async (input) => {
+          const clubRef = doc(db, "clubs", "simgunghoe");
+          return runTransaction(db, async (transaction) => {
+            const snapshot = await transaction.get(clubRef);
+            if (!snapshot.exists()) throw new Error("장소 목록을 불러오지 못했어요.");
+            const data = snapshot.data();
+            const fallback = [...defaultPracticePlaces, ...preparePractices(data.practices).map((practice) => practice.place)];
+            const current = normalizePracticePlaces(data.practicePlaces, fallback);
+            const result = addPracticePlace(current, input);
+            if (!Array.isArray(data.practicePlaces) || result.places !== current) {
+              transaction.update(clubRef, { practicePlaces: result.places });
+            }
+            return result.place;
+          });
+        }} />
       )}
       {view === "equipment" && (
         <EquipmentManagement
